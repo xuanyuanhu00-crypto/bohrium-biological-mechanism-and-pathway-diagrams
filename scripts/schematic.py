@@ -293,7 +293,6 @@ def compose(data, source_dir):
         geometry = 'M ' + ' L '.join(f'{p[0]:.6g} {p[1]:.6g}' for p in points)
         add(g, 'path', {'d': geometry, **style})
         if edge.get('label'):
-            start, end = max(segments, key=lambda segment: math.dist(*segment))
             label = edge['label']
             size = number(edge.get('font_size', 15), 'font_size', True)
             length = estimated_width(label, size) + 6
@@ -302,15 +301,18 @@ def compose(data, source_dir):
                 x, y = position
                 return x - length / 2, y - size, length, size + 3
 
-            mid_x, mid_y = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
             if 'label_at' in edge:
                 position = pair(edge['label_at'])
             else:
-                if abs(end[1] - start[1]) > abs(end[0] - start[0]):
-                    offset = length / 2 + 9
-                    candidates = [(mid_x + offset, mid_y + size / 3), (mid_x - offset, mid_y + size / 3)]
-                else:
-                    candidates = [(mid_x, mid_y - 9), (mid_x, mid_y + size + 7)]
+                ordered = sorted(segments, key=lambda segment: math.dist(*segment), reverse=True)
+                candidates = []
+                for start, end in ordered if edge.get('place_label_along_route') else ordered[:1]:
+                    mid_x, mid_y = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
+                    if abs(end[1] - start[1]) > abs(end[0] - start[0]):
+                        offset = length / 2 + 9
+                        candidates.extend([(mid_x + offset, mid_y + size / 3), (mid_x - offset, mid_y + size / 3)])
+                    else:
+                        candidates.extend([(mid_x, mid_y - 9), (mid_x, mid_y + size + 7)])
                 occupied = [*node_boxes.values(), *label_boxes.values()]
                 position = min(candidates, key=lambda p: (
                     not contains(canvas, label_box(p)),

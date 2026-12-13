@@ -104,6 +104,16 @@ def node_graph(entities, regions):
     return nodes
 
 
+def condition_caption(edge):
+    explicit = edge.get('condition_label')
+    if explicit is not None:
+        if not isinstance(explicit, str) or not explicit.strip():
+            raise ValueError(f'{edge["id"]}: condition_label must be nonempty text')
+        return ' '.join(explicit.split())
+    condition = edge.get('condition')
+    return ' '.join(condition.split()) if isinstance(condition, str) and condition.strip() else None
+
+
 def edge_graph(interactions, entities):
     edges = []
     for key, edge in interactions.items():
@@ -132,7 +142,11 @@ def edge_graph(interactions, entities):
             if not a.get('location') or not b.get('location') or a['location'] == b['location']:
                 raise ValueError(f'{key}: translocation requires distinct source and destination compartments')
         label = edge.get('label', LABEL_BY_KIND.get(kind))
+        caption = condition_caption(edge)
+        if caption and caption != label:
+            label = f'{label} · {caption}' if label else caption
         edges.append({**edge, 'direction': direction, 'directness': directness, 'label': label,
+                      'visible_condition': caption, 'place_label_along_route': bool(caption),
                       'dashed': directness == 'indirect' or RELATIONS[kind][2]})
     return edges
 
@@ -151,6 +165,7 @@ def compile_pathway(spec, base_dir):
         svg, geometry = schematic.compose(drawing, base_dir)
     finally:
         schematic.KINDS = original_kinds
+    condition_edges = {f'figure-label-{edge["id"]}': edge for edge in edges if edge['visible_condition']}
     for element in svg.iter():
         ident = element.get('id')
         if ident in entities:
@@ -166,14 +181,23 @@ def compile_pathway(spec, base_dir):
                     label.set('font-style', 'italic')
         if ident in interactions:
             element.set('data-interaction-kind', interactions[ident]['kind'])
+        if ident in condition_edges:
+            edge = condition_edges[ident]
+            element.set('data-condition', edge['visible_condition'])
+            element.set('data-evidence', ' '.join(edge['evidence']))
     relation_map = {}
     for edge in edges:
         end, default_color, _, meaning = RELATIONS[edge['kind']]
-        relation_map[edge['id']] = {**edge, 'visual_encoding': {'endpoint': end, 'meaning': meaning,
-                                      'dashed': edge['dashed'], 'stroke': edge.get('stroke', default_color)}}
+        relation_map[edge['id']] = {k: val for k, val in edge.items() if k != 'place_label_along_route'}
+        relation_map[edge['id']]['visual_encoding'] = {
+            'endpoint': end, 'meaning': meaning, 'dashed': edge['dashed'], 'stroke': edge.get('stroke', default_color),
+            'condition_svg_id': f'figure-label-{edge["id"]}' if edge['visible_condition'] else None,
+        }
     warnings = list(geometry['warnings'])
     warnings.extend(f'{node["id"]}: compartment omitted in assessed layout' for node in nodes
                     if regions and not node.get('location') and not node.get('spans'))
+    warnings.extend(f'{edge["id"]}: structured condition needs a sourced condition_label for display'
+                    for edge in edges if edge.get('condition') and not edge['visible_condition'])
     content = {'version': '1.0.0', 'evidence': geometry['evidence'], 'compartments': regions,
                'entities': entities, 'interactions': relation_map, 'warnings': warnings}
     return svg, content
