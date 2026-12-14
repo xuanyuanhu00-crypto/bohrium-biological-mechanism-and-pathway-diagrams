@@ -151,6 +151,36 @@ def edge_graph(interactions, entities):
     return edges
 
 
+def assign_parallel_ports(edges, nodes):
+    """Keep separate relationships visible where they meet the same pair of nodes."""
+    boxes = {node['id']: schematic.box(node) for node in nodes}
+    pairs = {}
+    warnings = []
+    for edge in edges:
+        edge.pop('parallel_lane_offset', None)
+        endpoints = (edge['source'], edge['target'])
+        if endpoints[0] != endpoints[1] and not {'via', 'source_port', 'target_port'} & edge.keys():
+            pairs.setdefault(tuple(sorted(endpoints)), []).append(edge)
+    for (left, right), group in pairs.items():
+        if len(group) < 2:
+            continue
+        x, y, width, height = boxes[left]
+        a, b, w, h = boxes[right]
+        horizontal = abs(a + w / 2 - x - width / 2) >= abs(b + h / 2 - y - height / 2)
+        face = min(height, h) if horizontal else min(width, w)
+        space = max(0, face - 20) / (len(group) - 1)
+        ideal = max(schematic.number(edge.get('font_size', 15), 'font_size', True) for edge in group) + 12
+        spacing = min(ideal, space)
+        if spacing < 16:
+            warnings.append(f'{left}, {right}: little room for {len(group)} parallel relations; '
+                            'enlarge the facing sides or specify separate ports and waypoints')
+        if spacing:
+            middle = (len(group) - 1) / 2
+            for index, edge in enumerate(sorted(group, key=lambda item: item['id'])):
+                edge['parallel_lane_offset'] = (index - middle) * spacing
+    return warnings
+
+
 def compile_pathway(spec, base_dir):
     regions = keyed(spec.get('compartments', []), 'compartment')
     entities = keyed(spec['entities'], 'entity')
@@ -158,6 +188,7 @@ def compile_pathway(spec, base_dir):
     groups = region_graph(regions)
     nodes = node_graph(entities, regions)
     edges = edge_graph(interactions, entities)
+    lane_warnings = assign_parallel_ports(edges, nodes)
     drawing = {**spec, 'groups': groups, 'nodes': nodes, 'edges': edges, 'legend': spec.get('legend', True)}
     original_kinds = schematic.KINDS
     try:
@@ -188,12 +219,15 @@ def compile_pathway(spec, base_dir):
     relation_map = {}
     for edge in edges:
         end, default_color, _, meaning = RELATIONS[edge['kind']]
-        relation_map[edge['id']] = {k: val for k, val in edge.items() if k != 'place_label_along_route'}
+        relation_map[edge['id']] = {k: val for k, val in edge.items()
+                                    if k not in ('place_label_along_route', 'parallel_lane_offset')}
         relation_map[edge['id']]['visual_encoding'] = {
             'endpoint': end, 'meaning': meaning, 'dashed': edge['dashed'], 'stroke': edge.get('stroke', default_color),
             'condition_svg_id': f'figure-label-{edge["id"]}' if edge['visible_condition'] else None,
         }
-    warnings = list(geometry['warnings'])
+        if 'parallel_lane_offset' in edge:
+            relation_map[edge['id']]['visual_encoding']['parallel_port_offset'] = edge['parallel_lane_offset']
+    warnings = [*geometry['warnings'], *lane_warnings]
     warnings.extend(f'{node["id"]}: compartment omitted in assessed layout' for node in nodes
                     if regions and not node.get('location') and not node.get('spans'))
     warnings.extend(f'{edge["id"]}: structured condition needs a sourced condition_label for display'

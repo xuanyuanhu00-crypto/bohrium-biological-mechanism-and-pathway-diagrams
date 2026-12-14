@@ -95,10 +95,11 @@ def intersects(a, b, c, d):
     return side(a, b, c) * side(a, b, d) <= 0 and side(c, d, a) * side(c, d, b) <= 0
 
 
-def port(rectangle, side, gap):
+def port(rectangle, side, gap, lane=0):
     x, y, w, h = rectangle
     dx, dy = PORTS[side]
-    return x + w / 2 + (w / 2 + gap) * dx, y + h / 2 + (h / 2 + gap) * dy
+    return (x + w / 2 + (w / 2 + gap) * dx + abs(dy) * lane,
+            y + h / 2 + (h / 2 + gap) * dy + abs(dx) * lane)
 
 
 def pair(value):
@@ -116,7 +117,8 @@ def route(edge, nodes, previous, canvas):
     else:
         defaults = ('bottom', 'top') if dy >= 0 else ('top', 'bottom')
     source_side, target_side = edge.get('source_port', defaults[0]), edge.get('target_port', defaults[1])
-    start, end = port(a, source_side, 2), port(b, target_side, 2)
+    lane = edge.get('parallel_lane_offset', 0)
+    start, end = port(a, source_side, 2, lane), port(b, target_side, 2, lane)
     blockers = {k: v for k, v in nodes.items() if k not in (edge['source'], edge['target'])}
 
     def evaluate(points):
@@ -131,7 +133,7 @@ def route(edge, nodes, previous, canvas):
     if 'via' in edge:
         routes = [[start, *(pair(p) for p in edge['via']), end]]
     else:
-        stub_a, stub_b = port(a, source_side, 16), port(b, target_side, 16)
+        stub_a, stub_b = port(a, source_side, 16, lane), port(b, target_side, 16, lane)
         mx, my = (stub_a[0] + stub_b[0]) / 2, (stub_a[1] + stub_b[1]) / 2
         lanes_x = [mx, *(v for x, _, w, _ in nodes.values() for v in (x - 20, x + w + 20))]
         lanes_y = [my, *(v for _, y, _, h in nodes.values() for v in (y - 20, y + h + 20))]
@@ -317,6 +319,8 @@ def compose(data, source_dir):
                 position = min(candidates, key=lambda p: (
                     not contains(canvas, label_box(p)),
                     sum(overlaps(label_box(p), rect) for rect in occupied),
+                    sum(touches_box(start, end, label_box(p)) for start, end in previous_segments)
+                    if 'parallel_lane_offset' in edge else 0,
                 ))
             x, y = position
             label_boxes[key] = label_box(position)
