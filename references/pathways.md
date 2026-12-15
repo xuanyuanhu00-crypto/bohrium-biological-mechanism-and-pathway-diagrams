@@ -12,6 +12,8 @@ python3 /skills/weekly-skill/scripts/figure_io.py diff /app/work/original.svg /a
 
 The spec takes `title`, `width`, `height`, `width_mm`, `font`, `compartments`, `entities`, `interactions`, and `evidence`. Dimensions `x`, `y`, `w`, `h` use SVG user units and start at the top left. `width_mm` controls physical export size. A region has `id`, `label`, coordinates, and either `kind: compartment` or `kind: membrane`. Give each region source `evidence`. A membrane may be narrower or thinner than the surrounding areas. Arrange evidence-backed regions and directions explicitly.
 
+If a nested region or entity covers a compartment title, the renderer tries clear anchors inside the original compartment. The editable caption stays in that compartment's group. Entity and relationship coordinates stay fixed. When no clear anchor fits, review the reported region and allow more space for its label before final export.
+
 Each entity has a stable `id`, the supplied display `label` (string or list of lines), `kind`, a box, and source `evidence`. Kinds include `gene`, `rna`, `protein`, `complex`, `family`, `ligand`, `metabolite`, `receptor`, `cell`, `process`, `phenotype`, and `other`. Add `location`, `species`, `entity_ref`, `aliases` or `state` where supported. `location` is a compartment ID. An evidenced spanning `protein`, `complex` or `receptor` uses `spans` with two distinct compartment IDs and `membrane` with the boundary ID. The box must overlap all three regions. An optional `typography: italic` records a supported typography choice and italicizes that entity label. Entity fills default to a shared neutral palette. Biological meaning belongs in the labels, arrows, physical placement and legend.
 
 Each interaction has `id`, `source`, `target`, `kind` and `evidence`. Supported kinds include `activation`, `inhibition`, `binding`, `association`, `phosphorylation`, `dephosphorylation`, `ubiquitination`, `modification`, `recruitment`, `translocation`, `expression`, `flow`, and `uncertain`. The program uses undirected strokes for binding and association, a T-bar for inhibition, arrows for directed effects, and labeled variants for modifications and transport. `directness: indirect` uses a dashed edge. Use `kind: uncertain` for a proposed link without an established sign or direction. Translocation endpoints are separate states of the same `entity_ref` with distinct locations. `via`, `source_port`, `target_port` and `label_at` let you route feedback or move a label out of the path. Ports are `left`, `right`, `top` or `bottom`.
@@ -52,3 +54,19 @@ When activated in this illustrative model, the receptor activates cytosolic Regu
 ```
 
 Run the first two commands with the example paths. The SVG has editable labels and a receptor spanning the pictured membrane. The arrow targets `g`. The `r-to-g` audit record is linked to line 2. To verify source-preserving editing, revise only the Regulator G label, rerun with the same coordinates, then compare the original and revised SVGs. Expect the `g` object to be the only modified ID.
+
+## Rendered edit check
+
+When two entity kinds share one displayed symbol, inspect the source and add a short, sourced `display_qualifier` to each affected entity if needed. It occupies a second editable line. Enlarge the box if flagged. Keep distinct IDs even if source labels coincide. A caption correction must preserve location, association direction and relationship markers.
+
+Before touching the source, record the requested object IDs and tight allowed regions on the original preview. Use fractions of the full canvas from its top left in the order left, top, right, bottom. Include room for the new label. For a single live text run, this example illustrates the interface on a synthetic drawing with the given ID and wording. Replace the ID, content, region and evidence locator with the actual work order.
+
+```sh
+python3 /skills/weekly-skill/scripts/edit_proof.py original.svg --id a --replace "Leaf marker A" "Marker A" --region 0.08 0.27 0.27 0.42 --evidence "work order, local correction" --out /app/work/rev-01
+```
+
+For an existing revised copy, use `--candidate revised.svg` in place of `--replace OLD NEW`. Repeat `--id` for each expected modified object and `--region` for each approved area. The verifier expects exactly those modified IDs with unchanged surrounding structure. Intentional additions, removals and hierarchy changes need a separate structural review. One text correction must occur once inside a single editable run owned by the given ID. Use the nearest named child for nested labels.
+
+Use a fresh output directory. Example checked output includes `edited.svg`, both versions of the PDF and PNG, and `revision.json` with the source digests, edited IDs, pixel bounds and outside-pixel count. Record the replacement in the content map and use the requested delivery filenames. Exit 2 means inspect the report or error first. Hidden changes, shared definitions affecting a distant object and unexpected structure require review. Do not expand an allowed region just to pass. Check the actual legend and any overlap inside the region.
+
+The renderer dependencies are those of `figure_io.py export`. For visual comparison, Poppler pdftoppm compares PDF rasterizations. With no working Poppler, the script checks exported PNGs using Pillow or its built-in reader for non-interlaced 8-bit RGB/RGBA up to 12 million pixels. The report identifies the route used. Images with linked external resources require a self-contained working copy. Inspect any renderer warnings and separately check font embedding and the other delivery format.

@@ -100,7 +100,14 @@ def node_graph(entities, regions):
                 raise ValueError(f'{key}: entity box is not contained by its declared compartment {location!r}')
         if node.get('typography', 'plain') not in ('plain', 'italic'):
             raise ValueError(f'{key}: typography must be plain or italic')
-        nodes.append({**node, **({'group': location} if location else {})})
+        visible = node['label']
+        if 'display_qualifier' in node:
+            qualifier = node['display_qualifier']
+            if not isinstance(qualifier, str) or not qualifier.strip() or '\n' in qualifier:
+                raise ValueError(f'{key}: specify a single nonempty display qualifier from the source')
+            lines = visible.splitlines() if isinstance(visible, str) else list(visible)
+            visible = lines + [qualifier]
+        nodes.append({**node, 'label': visible, **({'group': location} if location else {})})
     return nodes
 
 
@@ -202,6 +209,8 @@ def compile_pathway(spec, base_dir):
         if ident in entities:
             record = entities[ident]
             element.set('data-entity-kind', record['kind'])
+            if record.get('display_qualifier'):
+                element.set('data-display-qualifier', record['display_qualifier'])
             if record.get('location'):
                 element.set('data-compartment', record['location'])
             if record.get('spans'):
@@ -228,6 +237,16 @@ def compile_pathway(spec, base_dir):
         if 'parallel_lane_offset' in edge:
             relation_map[edge['id']]['visual_encoding']['parallel_port_offset'] = edge['parallel_lane_offset']
     warnings = [*geometry['warnings'], *lane_warnings]
+    displays = {}
+    for key, entity in entities.items():
+        caption = entity['label']
+        name = ' '.join((caption if isinstance(caption, str) else ' '.join(caption)).split())
+        display = (name + ' ' + entity.get('display_qualifier', '')).strip()
+        displays.setdefault(display, []).append(key)
+    for label, keys in displays.items():
+        if len({entities[k]['kind'] for k in keys}) > 1:
+            warnings.append(f'{", ".join(keys)}: different entity kinds share the visible label {label!r}. '
+                            'Use source-supported display_qualifier values to disambiguate')
     warnings.extend(f'{node["id"]}: compartment omitted in assessed layout' for node in nodes
                     if regions and not node.get('location') and not node.get('spans'))
     warnings.extend(f'{edge["id"]}: structured condition needs a sourced condition_label for display'

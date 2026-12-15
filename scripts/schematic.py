@@ -189,6 +189,41 @@ def add_text(parent, x, y, label, size, *, anchor='start', fill='#172D42', bold=
                                'fill': fill, 'font-weight': 'bold' if bold else 'normal'}, label)
 
 
+def keep_region_captions_visible(captions, groups, nodes, edge_labels, segments, canvas):
+    """Move a covered caption within its own region without moving any scientific object."""
+    def caption_bounds(text, x, y):
+        return x - 3, y - 15, estimated_width(text, 15) + 7, 19
+
+    def existing(caption):
+        return caption_bounds(caption.text, float(caption.get('x')), float(caption.get('y')))
+
+    warnings = []
+    for index, (name, caption) in enumerate(captions):
+        covers = [*(groups[other] for other, _ in captions[index + 1:]), *nodes.values()]
+        if not any(overlaps(existing(caption), cover) for cover in covers):
+            continue
+        x, y, width, height = frame = groups[name]
+        longest = estimated_width(caption.text, 15)
+        columns = (x + 12, x + (width - longest) / 2, x + width - longest - 12)
+        rows = (y + 22, y + height - 11, y + height / 2)
+        occupied = [*covers, *edge_labels.values(), *(existing(other) for key, other in captions if key != name)]
+        for row in rows:
+            for column in columns:
+                bounds = caption_bounds(caption.text, column, row)
+                if (contains(frame, bounds) and contains(canvas, bounds)
+                        and not any(overlaps(bounds, item) for item in occupied)
+                        and not any(touches_box(a, b, bounds) for a, b in segments)):
+                    caption.set('x', str(column))
+                    caption.set('y', str(row))
+                    break
+            else:
+                continue
+            break
+        else:
+            warnings.append(f'{name}: compartment label is covered; make space inside the compartment')
+    return warnings
+
+
 def mark(defs, marker_ids, style, stroke):
     key = style, stroke
     if key in marker_ids:
@@ -264,6 +299,7 @@ def compose(data, source_dir):
     def object_group(parent, obj):
         return add(parent, 'g', {'id': obj['id'], 'data-evidence': ' '.join(elements[obj['id']]['evidence'])})
 
+    region_captions = []
     for obj in groups:
         key = obj['id']
         x, y, w, h = group_boxes[key]
@@ -272,7 +308,8 @@ def compose(data, source_dir):
         g = object_group(regions, obj)
         add(g, 'rect', {'x': x, 'y': y, 'width': w, 'height': h, 'rx': 10,
                         'fill': color(obj.get('fill', '#F1F5F9')), 'stroke': '#A8B8C6'})
-        add_text(g, x + 12, y + 22, obj['label'], 15, bold=True)
+        caption = add_text(g, x + 12, y + 22, obj['label'], 15, bold=True)
+        region_captions.append((key, caption))
 
     previous_segments = []
     label_boxes = {}
@@ -368,6 +405,9 @@ def compose(data, source_dir):
             if overlaps(rect, occupied):
                 warnings.append(f'{key}: edge label may overlap {other}')
         positioned_labels[key] = rect
+
+    warnings.extend(keep_region_captions_visible(region_captions, group_boxes, node_boxes, label_boxes,
+                                                previous_segments, canvas))
 
     if data.get('legend'):
         entries = []
